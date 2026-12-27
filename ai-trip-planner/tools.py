@@ -60,22 +60,37 @@ def generate_with_fallback(prompt):
 
     if not models:
         raise ValueError("No Gemini models configured in .env")
+    
+    retryable_errors = [408, 429, 500, 502, 503, 504]
+    last_error = None
 
     for index, model in enumerate(models):
         alias = aliases[index] if index < len(aliases) else model
-        try:
-            print(f"Our expert {alias} working on it")
 
-            response = client.models.generate_content(model=model, contents=prompt)
+        print(f"Our expert {alias} is starting work...")
+
+        yield alias, None
+
+        received_text = False
+
+        try:
+            response_stream = client.models.generate_content_stream(model=model, contents=prompt)
+            for chunk in response_stream:
+                received_text = True
+                yield alias, chunk.text
 
             print(f"Successfully generated with: {alias}")
-
-            return response.text, alias
+            return
 
         except errors.APIError as error:
-            if error.code not in [408, 429, 500, 502, 503, 504]:
+            last_error = error
+
+            if error.code not in retryable_errors:
                 raise
+
+            if received_text:
+                raise RuntimeError(f"{alias} stopped responding after partial generation.") from error
 
             print(f"{alias} unavailable. Trying next model...")
 
-    raise RuntimeError("All configured Gemini models are currently unavailable.")
+        raise RuntimeError("All configured Gemini models are currently unavailable.") from last_error
